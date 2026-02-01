@@ -1,0 +1,76 @@
+---
+alwaysApply: true
+description: Guidelines for using shadcn/ui components in this project
+---
+
+# shadcn/ui Usage Guidelines
+
+This project uses **shadcn/ui** for all UI elements and components.
+
+## Important Configuration
+
+- **Style**: new-york
+- **Base Color**: neutral
+- **Icon Library**: lucide-react
+- **Component Path**: `@/components/ui`
+- **Utils Path**: `@/lib/utils`
+
+## Installation Commands
+
+### If shadcn/ui is not initialized:
+```bash
+npx shadcn@latest init -d
+```
+
+### To add specific components:
+```bash
+npx shadcn@latest add [component-name]
+```
+
+**Examples:**
+- `npx shadcn@latest add button`
+- `npx shadcn@latest add card`
+- `npx shadcn@latest add input`
+- `npx shadcn@latest add dialog`
+- `npx shadcn@latest add form`
+
+## Usage Guidelines
+
+1. **Always use shadcn/ui components** for UI elements instead of creating custom components from scratch
+2. **Check if a component is installed** before using it - if not, install it using the command above
+3. **Import components** from `@/components/ui/[component-name]`
+4. **Use the `cn()` utility** from `@/lib/utils` for merging Tailwind classes conditionally
+
+### Example Usage:
+```typescript
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { cn } from "@/lib/utils"
+
+export default function MyComponent() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>My Card</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Button className={cn("w-full")}>Click Me</Button>
+      </CardContent>
+    </Card>
+  )
+}
+```
+
+## Common Components Available
+
+- **Layout**: card, separator, accordion, tabs, dialog, sheet
+- **Forms**: button, input, textarea, select, checkbox, radio-group, switch, label, form
+- **Data Display**: table, badge, avatar, skeleton, progress
+- **Feedback**: alert, toast, alert-dialog, popover, tooltip
+- **Navigation**: dropdown-menu, menubar, navigation-menu, breadcrumb
+
+## References
+
+- Configuration: [components.json](mdc:components.json)
+- Utils: [src/lib/utils.ts](mdc:src/lib/utils.ts)
+- Global Styles: [src/app/globals.css](mdc:src/app/globals.css)

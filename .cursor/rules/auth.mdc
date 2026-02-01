@@ -1,0 +1,321 @@
+---
+alwaysApply: true
+---
+# Authentication & Authorization Guidelines
+
+This project uses **Clerk** for authentication and user management.
+
+## Critical Security Rules
+
+⚠️ **ALWAYS verify user ownership before accessing or modifying data**
+⚠️ **NEVER allow users to access data that doesn't belong to them**
+⚠️ **ALWAYS filter database queries by userId**
+
+## Authentication Setup
+
+- **Provider**: Clerk
+- **Middleware**: [src/middleware.ts](mdc:src/middleware.ts)
+- **User ID Field**: `userId` (varchar 255) stored in database tables
+
+## Getting the Current User
+
+### In Server Components (App Router)
+```typescript
+import { auth } from "@clerk/nextjs/server"
+
+export default async function MyPage() {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    // Redirect to sign-in or show unauthorized message
+    return <div>Please sign in</div>
+  }
+  
+  // Use userId for data queries
+  const userDecks = await db
+    .select()
+    .from(decksTable)
+    .where(eq(decksTable.userId, userId))
+}
+```
+
+### In Server Actions
+```typescript
+"use server"
+
+import { auth } from "@clerk/nextjs/server"
+import { db } from "@/db"
+import { decksTable } from "@/db/schema"
+import { eq, and } from "drizzle-orm"
+
+export async function updateDeck(deckId: number, name: string) {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    throw new Error("Unauthorized")
+  }
+  
+  // CRITICAL: Always verify ownership before modifying
+  const [deck] = await db
+    .select()
+    .from(decksTable)
+    .where(and(
+      eq(decksTable.id, deckId),
+      eq(decksTable.userId, userId)  // ← REQUIRED
+    ))
+    .limit(1)
+  
+  if (!deck) {
+    throw new Error("Deck not found or access denied")
+  }
+  
+  // Now safe to update
+  const [updated] = await db
+    .update(decksTable)
+    .set({ name, updatedAt: new Date() })
+    .where(and(
+      eq(decksTable.id, deckId),
+      eq(decksTable.userId, userId)  // ← REQUIRED even in UPDATE
+    ))
+    .returning()
+  
+  return updated
+}
+```
+
+### In API Routes
+```typescript
+import { auth } from "@clerk/nextjs/server"
+import { NextRequest, NextResponse } from "next/server"
+
+export async function GET(request: NextRequest) {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401 }
+    )
+  }
+  
+  // Use userId in queries
+  const data = await db
+    .select()
+    .from(decksTable)
+    .where(eq(decksTable.userId, userId))
+  
+  return NextResponse.json(data)
+}
+```
+
+## Required Security Patterns
+
+### ✅ Pattern 1: Always Filter by userId on SELECT
+```typescript
+// CORRECT
+const userDecks = await db
+  .select()
+  .from(decksTable)
+  .where(eq(decksTable.userId, userId))
+
+// WRONG - exposes all users' data
+const allDecks = await db
+  .select()
+  .from(decksTable)
+```
+
+### ✅ Pattern 2: Verify Ownership Before Accessing Related Data
+```typescript
+// CORRECT - verify deck ownership before accessing cards
+const [deck] = await db
+  .select()
+  .from(decksTable)
+  .where(and(
+    eq(decksTable.id, deckId),
+    eq(decksTable.userId, userId)
+  ))
+  .limit(1)
+
+if (!deck) {
+  throw new Error("Deck not found or access denied")
+}
+
+// Now safe to get cards
+const cards = await db
+  .select()
+  .from(cardsTable)
+  .where(eq(cardsTable.deckId, deckId))
+```
+
+### ✅ Pattern 3: Always Use `and()` for Ownership Checks
+```typescript
+// CORRECT - both conditions must be true
+await db
+  .update(decksTable)
+  .set({ name: "New Name" })
+  .where(and(
+    eq(decksTable.id, deckId),
+    eq(decksTable.userId, userId)  // ← Prevents unauthorized updates
+  ))
+
+// WRONG - any user could update any deck by ID
+await db
+  .update(decksTable)
+  .set({ name: "New Name" })
+  .where(eq(decksTable.id, deckId))
+```
+
+### ✅ Pattern 4: Verify Ownership on DELETE
+```typescript
+// CORRECT
+const [deck] = await db
+  .select()
+  .from(decksTable)
+  .where(and(
+    eq(decksTable.id, deckId),
+    eq(decksTable.userId, userId)
+  ))
+  .limit(1)
+
+if (!deck) {
+  throw new Error("Deck not found or access denied")
+}
+
+await db
+  .delete(decksTable)
+  .where(and(
+    eq(decksTable.id, deckId),
+    eq(decksTable.userId, userId)
+  ))
+```
+
+### ✅ Pattern 5: Card Access Through Deck Ownership
+```typescript
+// CORRECT - verify deck ownership first
+async function updateCard(cardId: number, front: string, back: string) {
+  const { userId } = await auth()
+  
+  if (!userId) {
+    throw new Error("Unauthorized")
+  }
+  
+  // Get card with its deck
+  const [card] = await db
+    .select({
+      card: cardsTable,
+      deck: decksTable
+    })
+    .from(cardsTable)
+    .innerJoin(decksTable, eq(cardsTable.deckId, decksTable.id))
+    .where(eq(cardsTable.id, cardId))
+    .limit(1)
+  
+  // Verify deck ownership
+  if (!card || card.deck.userId !== userId) {
+    throw new Error("Card not found or access denied")
+  }
+  
+  // Now safe to update
+  const [updated] = await db
+    .update(cardsTable)
+    .set({ front, back, updatedAt: new Date() })
+    .where(eq(cardsTable.id, cardId))
+    .returning()
+  
+  return updated
+}
+```
+
+## Error Handling Best Practices
+
+```typescript
+// Don't reveal whether resource exists if user lacks access
+if (!resource) {
+  throw new Error("Not found or access denied")
+  // NOT: "Resource doesn't exist" or "Access denied"
+}
+```
+
+## Middleware Configuration
+
+Ensure [src/middleware.ts](mdc:src/middleware.ts) protects all necessary routes:
+
+```typescript
+import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server"
+
+const isProtectedRoute = createRouteMatcher([
+  '/dashboard(.*)',
+  '/api(.*)',
+  '/decks(.*)',
+])
+
+export default clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) await auth.protect()
+})
+
+export const config = {
+  matcher: [
+    '/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
+    '/(api|trpc)(.*)',
+  ],
+}
+```
+
+## Common Security Mistakes to Avoid
+
+❌ **DON'T**: Accept userId from client/request body
+```typescript
+// WRONG - client could send any userId
+export async function deleteCard(cardId: number, userId: string) {
+  await db.delete(cardsTable).where(eq(cardsTable.id, cardId))
+}
+```
+
+✅ **DO**: Always get userId from Clerk auth
+```typescript
+// CORRECT - userId comes from authenticated session
+export async function deleteCard(cardId: number) {
+  const { userId } = await auth()
+  // ... verify ownership ...
+}
+```
+
+❌ **DON'T**: Trust client-provided IDs without verification
+```typescript
+// WRONG - trusts deckId belongs to user
+export async function getCards(deckId: number) {
+  return await db.select().from(cardsTable).where(eq(cardsTable.deckId, deckId))
+}
+```
+
+✅ **DO**: Verify ownership of parent resources
+```typescript
+// CORRECT - verifies deck ownership first
+export async function getCards(deckId: number) {
+  const { userId } = await auth()
+  const [deck] = await db
+    .select()
+    .from(decksTable)
+    .where(and(eq(decksTable.id, deckId), eq(decksTable.userId, userId)))
+    .limit(1)
+  
+  if (!deck) throw new Error("Access denied")
+  
+  return await db.select().from(cardsTable).where(eq(cardsTable.deckId, deckId))
+}
+```
+
+## Testing Authorization
+
+Always test that:
+1. ✅ Users can access their own data
+2. ✅ Users CANNOT access other users' data
+3. ✅ Unauthenticated users are redirected/blocked
+4. ✅ All mutations verify ownership
+5. ✅ Error messages don't leak information
+
+## References
+
+- Clerk Documentation: https://clerk.com/docs
+- Middleware: [src/middleware.ts](mdc:src/middleware.ts)
+- Database Schema: [src/db/schema.ts](mdc:src/db/schema.ts)

@@ -1,0 +1,173 @@
+---
+alwaysApply: true
+description: Guidelines for database interactions using Drizzle ORM
+---
+
+# Database Interaction Guidelines
+
+This project uses **Drizzle ORM** with **Neon Serverless PostgreSQL** for all database operations.
+
+## Database Configuration
+
+- **Database Client**: Neon Serverless PostgreSQL
+- **ORM**: Drizzle ORM
+- **Schema Definition**: [src/db/schema.ts](mdc:src/db/schema.ts)
+- **Database Instance**: [src/db/index.ts](mdc:src/db/index.ts)
+
+## Schema Overview
+
+The database has two main tables:
+
+1. **decksTable** - Stores flashcard decks
+   - `id`: Auto-generated primary key
+   - `userId`: Clerk user ID (varchar 255)
+   - `name`: Deck name (varchar 255)
+   - `description`: Optional description (text)
+   - `createdAt`, `updatedAt`: Timestamps
+
+2. **cardsTable** - Stores individual flashcards
+   - `id`: Auto-generated primary key
+   - `deckId`: Foreign key to decksTable (cascade on delete)
+   - `front`: Question/prompt side (text)
+   - `back`: Answer side (text)
+   - `createdAt`, `updatedAt`: Timestamps
+
+## Required Rules
+
+1. **ALWAYS import the db instance** from [src/db/index.ts](mdc:src/db/index.ts)
+2. **ALWAYS import table definitions** from [src/db/schema.ts](mdc:src/db/schema.ts)
+3. **NEVER use raw SQL queries** - use Drizzle query builder
+4. **ALWAYS use proper TypeScript types** inferred from Drizzle schema
+
+## Query Examples
+
+### SELECT Queries
+```typescript
+import { db } from "@/db"
+import { decksTable, cardsTable } from "@/db/schema"
+import { eq, and, desc } from "drizzle-orm"
+
+// Get all decks for a user
+const userDecks = await db
+  .select()
+  .from(decksTable)
+  .where(eq(decksTable.userId, userId))
+  .orderBy(desc(decksTable.createdAt))
+
+// Get a specific deck with cards
+const deck = await db
+  .select()
+  .from(decksTable)
+  .where(eq(decksTable.id, deckId))
+  .limit(1)
+
+const cards = await db
+  .select()
+  .from(cardsTable)
+  .where(eq(cardsTable.deckId, deckId))
+```
+
+### INSERT Queries
+```typescript
+// Insert a new deck
+const [newDeck] = await db
+  .insert(decksTable)
+  .values({
+    userId: userId,
+    name: "My Deck",
+    description: "A description",
+  })
+  .returning()
+
+// Insert a new card
+const [newCard] = await db
+  .insert(cardsTable)
+  .values({
+    deckId: deckId,
+    front: "Question",
+    back: "Answer",
+  })
+  .returning()
+```
+
+### UPDATE Queries
+```typescript
+// Update a deck
+const [updatedDeck] = await db
+  .update(decksTable)
+  .set({
+    name: "Updated Name",
+    updatedAt: new Date(),
+  })
+  .where(eq(decksTable.id, deckId))
+  .returning()
+
+// Update a card
+const [updatedCard] = await db
+  .update(cardsTable)
+  .set({
+    front: "New Question",
+    back: "New Answer",
+    updatedAt: new Date(),
+  })
+  .where(eq(cardsTable.id, cardId))
+  .returning()
+```
+
+### DELETE Queries
+```typescript
+// Delete a deck (cascades to cards)
+await db
+  .delete(decksTable)
+  .where(eq(decksTable.id, deckId))
+
+// Delete a card
+await db
+  .delete(cardsTable)
+  .where(eq(cardsTable.id, cardId))
+```
+
+## Common Drizzle Operators
+
+Import from `drizzle-orm`:
+- `eq()` - Equality comparison
+- `ne()` - Not equal
+- `gt()`, `gte()` - Greater than (or equal)
+- `lt()`, `lte()` - Less than (or equal)
+- `and()`, `or()`, `not()` - Logical operators
+- `like()`, `ilike()` - Pattern matching
+- `inArray()` - IN clause
+- `isNull()`, `isNotNull()` - NULL checks
+- `desc()`, `asc()` - Ordering
+
+## Best Practices
+
+1. **Always use `.returning()`** after INSERT/UPDATE operations to get the result
+2. **Use transactions** for operations that modify multiple tables
+3. **Validate user ownership** before modifying decks (check userId matches)
+4. **Update `updatedAt`** timestamp manually on UPDATE operations
+5. **Use proper error handling** with try-catch blocks
+6. **Type safety** - let TypeScript infer types from Drizzle queries
+
+## Transaction Example
+```typescript
+await db.transaction(async (tx) => {
+  const [deck] = await tx
+    .insert(decksTable)
+    .values({ userId, name: "New Deck" })
+    .returning()
+  
+  await tx
+    .insert(cardsTable)
+    .values([
+      { deckId: deck.id, front: "Q1", back: "A1" },
+      { deckId: deck.id, front: "Q2", back: "A2" },
+    ])
+})
+```
+
+## References
+
+- Drizzle ORM Documentation: https://orm.drizzle.team/docs/overview
+- Schema: [src/db/schema.ts](mdc:src/db/schema.ts)
+- DB Instance: [src/db/index.ts](mdc:src/db/index.ts)
